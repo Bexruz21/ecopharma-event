@@ -25,22 +25,23 @@ function reply(data:object,status=200){
   return Response.json(data,{status,headers:{"cache-control":"private,no-store"}});
 }
 async function api(method:"getMe"|"getChatMember"|"sendPhoto",form:FormData):Promise<Packet>{
- const payload=new Response(form);
+ const payload=method==="sendPhoto"?new Response(form):Response.json(Object.fromEntries(form.entries()));
  const data=Buffer.from(await payload.arrayBuffer());
  return new Promise((resolve,reject)=>{
-   const req=https({hostname:"api.telegram.org",path:"/bot"+token+"/"+method,method:"POST",headers:{"Content-Type":payload.headers.get("content-type")!,"Content-Length":data.byteLength},signal:AbortSignal.timeout(30000)},res=>{
+   const req=https({hostname:"api.telegram.org",family:4,path:"/bot"+token+"/"+method,method:"POST",headers:{"Content-Type":payload.headers.get("content-type")!,"Content-Length":data.byteLength},signal:AbortSignal.timeout(30000)},res=>{
     let result="";res.setEncoding("utf8");
     res.on("data",part=>result+=part);
-    res.on("end",()=>{try{resolve(JSON.parse(result))}catch{reject(Error("Invalid response"))}});
+    res.on("end",()=>{try{resolve(JSON.parse(result))}catch{reject(Error("HTTP-"+res.statusCode))}});
     res.on("error",()=>reject(Error("Bad response")));
    });
-   req.on("error",()=>reject(Error("No response")));
+   req.on("error",(e:NodeJS.ErrnoException)=>reject(Error(e.code||"NO_RESPONSE")));
    req.end(data);
  });
 }
 export async function GET(req:Request){
  if(!auth(req))return reply({},403);
  try{
+  if(!/^\d+:[0-9a-z_-]+$/i.test(token!))return reply({connected:false,status:"TOKEN_FORMAT"});
   const me=await api("getMe",new FormData());
   if(!me.ok||!me.result?.id)return reply({connected:false,status:me.error_code});
   const form=new FormData();form.append("chat_id",target!);form.append("user_id",String(me.result.id));
@@ -48,7 +49,7 @@ export async function GET(req:Request){
   return reply({connected:true,channel:target,member:membership.ok,status:membership.result?.status,
     post:membership.result?.can_post_messages===true,edit:membership.result?.can_edit_messages===true,
     error:membership.error_code});
- }catch{return reply({connected:false},502)}
+ }catch(err){const e=err as NodeJS.ErrnoException;const status=e.code||e.message;return reply({connected:false,status:/^[A-Z0-9_-]{2,45}$/.test(status)?status:"REMOTE_ERROR"},502)}
 }
 export async function POST(req:Request){
  if(!auth(req)||req.headers.get("x-confirm-post")!=="express-2027:"+target)return reply({},403);
